@@ -6,7 +6,7 @@ import sys
 
 a = Analysis(
     ["gui.py"],
-    hiddenimports=["tkinterdnd2", "icone_data"],
+    hiddenimports=["tkinterdnd2", "icone_data", "titres_data"],
     excludes=["numpy", "matplotlib"],
 )
 pyz = PYZ(a.pure)

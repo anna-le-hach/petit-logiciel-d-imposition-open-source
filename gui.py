@@ -24,6 +24,7 @@ except ImportError:
 import pymupdf
 
 import engine
+import titres_data
 
 try:
     from icone_data import ICONE_PNG_BASE64
@@ -63,23 +64,29 @@ CONSEIL_MANUEL = (
 )
 
 # Palette relevée sur la maquette
-BLANC = "#ffffff"
-CREME = "#fffde7"
-CREME_FONCE = "#f7eadb"
-CREME_SURVOL = "#f0dcc8"
-BRUN = "#70524f"
-BRUN_FONCE = "#603d43"
-BRUN_CLAIR = "#d1b8ae"
-NOIR_CARRE = "#0b0c06"
-ROSE = "#ffd2d4"
-ROSE_SURVOL = "#ffbfc4"
-ROSE_BORD = "#d9707a"
-ROUGE = "#ff4c4a"
-TEXTE = "#603d43"
-TEXTE_PALE = "#a98c84"
-INACTIF_FOND = "#f6ebe8"
-INACTIF_BORD = "#d8c4c0"
-INACTIF_ICONE = "#e6b8b8"
+# Palette du site (papier crème, encre brune, terracotta)
+FOND = "#f4efe6"
+BLANC = "#fffaf2"          # panneaux
+CREME = FOND
+CREME_FONCE = "#efe7da"
+CREME_SURVOL = "#e7dccd"
+LIGNE = "#d9cfc1"
+BRUN = LIGNE               # traits des panneaux
+BRUN_FONCE = "#2b2622"
+BRUN_CLAIR = "#e7dccd"
+NOIR_CARRE = LIGNE
+ROSE = "#f3d9cd"
+ROSE_SURVOL = "#ecc7b8"
+ROSE_BORD = "#c4502b"
+ROUGE = "#c4502b"          # accent terracotta
+ACCENT = ROUGE
+ACCENT_SURVOL = "#d4643e"
+SUR_ACCENT = "#ffffff"
+TEXTE = "#2b2622"
+TEXTE_PALE = "#7c7166"
+INACTIF_FOND = "#efe7da"
+INACTIF_BORD = "#d9cfc1"
+INACTIF_ICONE = "#c9bcad"
 
 # Petites icônes pixel (cases pleines = '#')
 ICONES = {
@@ -170,12 +177,12 @@ def _dans(boite, x, y):
     return boite[0] <= x <= boite[2] and boite[1] <= y <= boite[3]
 
 
-def _police():
+def _police(*noms):
     dispo = set(tkfont.families())
-    for nom in ("Courier New", "Courier", "Liberation Mono", "DejaVu Sans Mono", "Consolas"):
+    for nom in noms:
         if nom in dispo:
             return nom
-    return tkfont.nametofont("TkFixedFont").actual("family")
+    return tkfont.nametofont("TkDefaultFont").actual("family")
 
 
 def _rect_arrondi(c, x0, y0, x1, y1, r, **kw):
@@ -205,7 +212,7 @@ class App:
             except tk.TclError:
                 pass
 
-        self.police = _police()
+        self.police = _police("Segoe UI", "Helvetica Neue", "Helvetica", "DejaVu Sans")
         self.info_pdf = None
         self.fichier = None
         self.dernier_pdf = None
@@ -237,43 +244,49 @@ class App:
     def _f(self, taille, gras=False):
         return (self.police, taille, "bold") if gras else (self.police, taille)
 
+    @staticmethod
+    def _image(donnees):
+        return tk.PhotoImage(data=donnees)
+
     def _entree(self, var, **kw):
-        return tk.Entry(self.root, textvariable=var, justify="center", font=self._f(11), bg="#fffdf9",
-                        fg=TEXTE, relief="flat", highlightthickness=2, highlightbackground=BRUN,
-                        highlightcolor=ROSE_BORD, disabledbackground=INACTIF_FOND,
+        return tk.Entry(self.root, textvariable=var, justify="center", font=self._f(11), bg=BLANC,
+                        fg=TEXTE, relief="flat", highlightthickness=1, highlightbackground=LIGNE,
+                        highlightcolor=ACCENT, disabledbackground=INACTIF_FOND,
                         disabledforeground=TEXTE_PALE, insertbackground=TEXTE, **kw)
 
     def _aide_sur(self, widget, texte):
         widget.bind("<Enter>", lambda e: self._montrer_aide(texte), add="+")
         widget.bind("<Leave>", lambda e: self._montrer_aide(None), add="+")
-        widget.bind("<FocusIn>", lambda e: self._montrer_aide(texte), add="+")
+        if isinstance(widget, tk.Entry):
+            widget.bind("<FocusIn>", lambda e: self._montrer_aide(texte), add="+")
+            widget.bind("<FocusOut>", lambda e: self._montrer_aide(None), add="+")
 
     def _montrer_aide(self, texte):
         self.aide = texte
         self._peindre()
 
     def _construire(self):
-        c = tk.Canvas(self.root, width=LARGEUR, height=HAUTEUR, bg=BLANC, highlightthickness=0)
+        c = tk.Canvas(self.root, width=LARGEUR, height=HAUTEUR, bg=FOND, highlightthickness=0)
         c.pack()
         self.c = c
 
         # Fenêtre crème avec petite ombre
-        _rect_arrondi(c, 14, 18, LARGEUR - 14, HAUTEUR - 10, 10, fill=BRUN_CLAIR, outline="")
-        _rect_arrondi(c, 14, 14, LARGEUR - 14, HAUTEUR - 14, 10, fill=CREME, outline=BRUN_FONCE, width=2)
 
         # Grand panneau blanc (dépôt du PDF + infos)
-        c.create_rectangle(*ZONE, fill=BLANC, outline=BRUN, width=2)
-        self.t_vide = c.create_text(262, 161, text="Glisse ton PDF ici\n(ou clique pour parcourir)",
-                                    font=self._f(12), fill=TEXTE_PALE, justify="center")
-        self.t_nom = c.create_text(66, 64, anchor="nw", text="", font=self._f(13, True), fill=TEXTE)
-        self.t_pages = c.create_text(66, 90, anchor="nw", text="", font=self._f(11), fill=TEXTE_PALE,
+        _rect_arrondi(c, *ZONE, 14, fill=BLANC, outline=LIGNE)
+        self._img_glisse = self._image(titres_data.GLISSE)
+        self._img_gen_on = self._image(titres_data.GENERER_ON)
+        self._img_gen_off = self._image(titres_data.GENERER_OFF)
+        self.t_vide = c.create_image(262, 161, image=self._img_glisse)
+        self.t_nom = c.create_text(66, 62, anchor="nw", text="", font=self._f(15, True), fill=TEXTE)
+        self.t_pages = c.create_text(66, 98, anchor="nw", text="", font=self._f(11), fill=TEXTE_PALE,
                                      width=400)
-        self.t_info = c.create_text(66, 126, anchor="nw", text="", font=self._f(11), fill=TEXTE, width=396)
+        self.t_info = c.create_text(66, 130, anchor="nw", text="", font=self._f(11), fill=TEXTE, width=396)
 
         # Petits boutons roses
         self.b_rect, self.b_pix = {}, {}
         for nom, (icone, (x0, y0, x1, y1)) in BOUTONS.items():
-            self.b_rect[nom] = c.create_rectangle(x0, y0, x1, y1, fill=ROSE, outline=ROSE_BORD, width=2)
+            self.b_rect[nom] = _rect_arrondi(c, x0, y0, x1, y1, 10, fill=ROSE, outline="")
             bitmap = ICONES[icone]
             cell = 3
             w, h = len(bitmap[0]) * cell, len(bitmap) * cell
@@ -289,17 +302,17 @@ class App:
 
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("Pixel.TCombobox", fieldbackground="#fffdf9", background=ROSE, foreground=TEXTE,
-                        bordercolor=BRUN, lightcolor="#fffdf9", darkcolor="#fffdf9", arrowcolor=ROUGE,
+        style.configure("Pixel.TCombobox", fieldbackground=BLANC, background=ROSE, foreground=TEXTE,
+                        bordercolor=LIGNE, lightcolor=BLANC, darkcolor=BLANC, arrowcolor=ACCENT,
                         padding=5)
         style.map("Pixel.TCombobox",
-                  fieldbackground=[("readonly", "#fffdf9"), ("disabled", INACTIF_FOND)],
+                  fieldbackground=[("readonly", BLANC), ("disabled", INACTIF_FOND)],
                   foreground=[("disabled", TEXTE_PALE)],
                   background=[("disabled", INACTIF_FOND)],
-                  selectbackground=[("readonly", "#fffdf9")],
+                  selectbackground=[("readonly", BLANC)],
                   selectforeground=[("readonly", TEXTE)])
         self.root.option_add("*TCombobox*Listbox.font", self._f(11))
-        self.root.option_add("*TCombobox*Listbox.background", "#fffdf9")
+        self.root.option_add("*TCombobox*Listbox.background", BLANC)
         self.root.option_add("*TCombobox*Listbox.foreground", TEXTE)
         self.root.option_add("*TCombobox*Listbox.selectBackground", ROSE)
         self.root.option_add("*TCombobox*Listbox.selectForeground", TEXTE)
@@ -309,7 +322,7 @@ class App:
                                 style="Pixel.TCombobox", font=self._f(11))
 
         # Panneau du livret
-        c.create_rectangle(46, 292, 594, 540, fill=BLANC, outline=BRUN, width=2)
+        _rect_arrondi(c, 46, 292, 594, 540, 14, fill=BLANC, outline=LIGNE)
         self.labels_reglages = []
         for texte, y in (("Type de reliure :", 320), ("Format de signature :", 362), ("Pages :", 404)):
             self.labels_reglages.append(c.create_text(66, y, anchor="w", text=texte,
@@ -330,22 +343,22 @@ class App:
         # Cases à cocher
         self.case_rect, self.case_pix = {}, {}
         for nom, (x, y, texte, _) in CASES.items():
-            self.case_rect[nom] = c.create_rectangle(x, y - 12, x + 24, y + 12, fill="#fffdf9",
-                                                     outline=BRUN, width=2)
+            self.case_rect[nom] = _rect_arrondi(c, x, y - 12, x + 24, y + 12, 6, fill=BLANC,
+                                                outline=LIGNE)
             ids = []
             ox, oy = x + 12 - 10, y - 9
             for j, ligne in enumerate(COCHE):
                 for i, ch in enumerate(ligne):
                     if ch == "#":
                         ids.append(c.create_rectangle(ox + i * 3, oy + j * 3, ox + i * 3 + 3, oy + j * 3 + 3,
-                                                      fill=ROUGE, outline="", state="hidden"))
+                                                      fill=SUR_ACCENT, outline="", state="hidden"))
             self.case_pix[nom] = ids
-            c.create_text(x + 36, y, anchor="w", text=texte, font=self._f(11, True), fill=TEXTE)
+            c.create_text(x + 36, y, anchor="w", text=texte, font=self._f(11), fill=TEXTE)
         self.t_marques = c.create_text(66, 520, anchor="w", text="", font=self._f(9), fill=TEXTE_PALE,
                                        width=510)
 
         # Panneau de la feuille d'impression (à droite)
-        c.create_rectangle(614, 46, LARGEUR - 46, 646, fill=BLANC, outline=BRUN, width=2)
+        _rect_arrondi(c, 614, 46, LARGEUR - 46, 646, 14, fill=BLANC, outline=LIGNE)
         for texte, y in (("Papier :", 66), ("Taille des pages :", 128), ("Plusieurs par feuille :", 190)):
             c.create_text(632, y, anchor="w", text=texte, font=self._f(11, True), fill=TEXTE)
         self.combo_papier = combo(self.papier, PAPIERS)
@@ -367,18 +380,18 @@ class App:
             c.create_text(852, y, anchor="w", text="mm", font=self._f(10, True), fill=TEXTE_PALE)
             self._aide_sur(e, aide)
             self.entrees[nom] = e
-        c.create_rectangle(*SCHEMA, fill="#fbf5ec", outline="")
+        _rect_arrondi(c, *SCHEMA, 10, fill=CREME_FONCE, outline="")
         self.t_feuille = c.create_text(632, 552, anchor="nw", text="", font=self._f(9), fill=TEXTE, width=246)
 
         # Carré de l'aperçu (première page)
-        c.create_rectangle(46, 554, 138, 646, fill=BLANC, outline=NOIR_CARRE, width=2)
+        _rect_arrondi(c, 46, 554, 138, 646, 14, fill=BLANC, outline=LIGNE)
         self.i_apercu = c.create_image(92, 600, state="hidden")
         self._apercu = None
 
         # Barre du bas : bouton Générer + statut
-        self.r_barre = c.create_rectangle(*BARRE, fill=CREME_FONCE, outline="#996f63", width=2)
-        self.t_barre1 = c.create_text(372, 586, text="Générer le PDF imposé", font=self._f(15, True), fill=TEXTE)
-        self.t_barre2 = c.create_text(372, 618, text="", font=self._f(10), fill=TEXTE_PALE, width=430,
+        self.r_barre = _rect_arrondi(c, *BARRE, 14, fill=ACCENT, outline="")
+        self.t_barre1 = c.create_image(372, 584, image=self._img_gen_off)
+        self.t_barre2 = c.create_text(372, 620, text="", font=self._f(10), fill=TEXTE_PALE, width=430,
                                       justify="center")
 
         # L'oiseau, debout sur les boutons roses (créé en dernier pour passer devant)
@@ -394,7 +407,7 @@ class App:
             c.drop_target_register(DND_FILES)
             c.dnd_bind("<<Drop>>", self._deposer)
         else:
-            c.itemconfig(self.t_vide, text="Clique pour choisir un PDF\n(glisser-déposer indisponible)")
+            pass  # sans glisser-déposer, un clic sur le panneau ouvre le choix du fichier
 
     # ------------------------------------------------------------------ valeurs
 
@@ -478,7 +491,7 @@ class App:
             if not actif:
                 fond, bord, icone = INACTIF_FOND, INACTIF_BORD, INACTIF_ICONE
             else:
-                fond, bord, icone = (ROSE_SURVOL if survol else ROSE), ROSE_BORD, ROUGE
+                fond, bord, icone = (ROSE_SURVOL if survol else ROSE), "", ACCENT
             c.itemconfig(self.b_rect[nom], fill=fond, outline=bord)
             for i in self.b_pix[nom]:
                 c.itemconfig(i, fill=icone)
@@ -486,15 +499,16 @@ class App:
         for nom in CASES:
             coche = self.coches[nom]
             survol = self.survol == "case_" + nom
-            c.itemconfig(self.case_rect[nom], fill=ROSE if coche else (ROSE_SURVOL if survol else "#fffdf9"),
-                         outline=ROSE_BORD if coche or survol else BRUN)
+            c.itemconfig(self.case_rect[nom], fill=ACCENT if coche else (ROSE if survol else BLANC),
+                         outline=ACCENT if coche or survol else LIGNE)
             for i in self.case_pix[nom]:
                 c.itemconfig(i, state="normal" if coche else "hidden")
 
         actif = self._actif("generer")
-        c.itemconfig(self.r_barre, fill=(CREME_SURVOL if actif and self.survol == "generer"
-                                         else CREME_FONCE if actif else "#fbf5ec"))
-        c.itemconfig(self.t_barre1, fill=TEXTE if actif else TEXTE_PALE)
+        c.itemconfig(self.r_barre, fill=(ACCENT_SURVOL if actif and self.survol == "generer"
+                                         else ACCENT if actif else INACTIF_FOND))
+        c.itemconfig(self.t_barre1, image=self._img_gen_on if actif else self._img_gen_off)
+        c.itemconfig(self.t_barre2, fill="#fbe9e1" if actif else TEXTE_PALE)
         indice = INDICES.get(self.survol) if self.survol in BOUTONS else None
         c.itemconfig(self.t_barre2, text=indice or self.aide or self.statut)
 
@@ -597,9 +611,9 @@ class App:
         sw, sh = d["feuille_mm"]
         z = min((x1 - x0 - 16) / sw, (y1 - y0 - 16) / sh)
         ox, oy = (x0 + x1 - sw * z) / 2, (y0 + y1 - sh * z) / 2
-        c.create_rectangle(ox + 3, oy + 3, ox + sw * z + 3, oy + sh * z + 3, fill=BRUN_CLAIR, outline="",
+        c.create_rectangle(ox + 3, oy + 3, ox + sw * z + 3, oy + sh * z + 3, fill=LIGNE, outline="",
                            tags="schema")
-        c.create_rectangle(ox, oy, ox + sw * z, oy + sh * z, fill=BLANC, outline=BRUN, width=2, tags="schema")
+        c.create_rectangle(ox, oy, ox + sw * z, oy + sh * z, fill="#ffffff", outline=LIGNE, tags="schema")
         pw, ph = d["page_mm"]
         k, b, e = d["echelle"], d["fond_perdu"], d["espace"]
         fw, fh = d["planche_mm"]
@@ -610,7 +624,7 @@ class App:
             for cote in (0, 1):
                 gx = px + (b + cote * (pw + e)) * k * z
                 c.create_rectangle(gx, py + b * k * z, gx + pw * k * z, py + (b + ph) * k * z,
-                                   fill=CREME_FONCE, outline=BRUN, tags="schema")
+                                   fill=CREME_FONCE, outline=TEXTE_PALE, tags="schema")
             if d["n_par_feuille"] > 1:
                 etiquette = f"tas {j + 1}" if d["mode"] == engine.ECONOMIE else "×"
                 t = c.create_text(px + fw * z / 2, py + fh * z / 2, text=etiquette, font=self._f(9, True),
