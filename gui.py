@@ -244,9 +244,11 @@ class App:
     def _f(self, taille, gras=False):
         return (self.police, taille, "bold") if gras else (self.police, taille)
 
-    @staticmethod
-    def _image(donnees):
-        return tk.PhotoImage(data=donnees)
+    def _image(self, donnees):
+        try:
+            return tk.PhotoImage(master=self.root, data=donnees)
+        except Exception:
+            return None  # l'appli continue avec un titre en texte
 
     def _entree(self, var, **kw):
         return tk.Entry(self.root, textvariable=var, justify="center", font=self._f(11), bg=BLANC,
@@ -277,7 +279,12 @@ class App:
         self._img_glisse = self._image(titres_data.GLISSE)
         self._img_gen_on = self._image(titres_data.GENERER_ON)
         self._img_gen_off = self._image(titres_data.GENERER_OFF)
-        self.t_vide = c.create_image(262, 161, image=self._img_glisse)
+        self._img_gen_survol = self._image(titres_data.GENERER_SURVOL)
+        if self._img_glisse:
+            self.t_vide = c.create_image(262, 161, image=self._img_glisse)
+        else:
+            self.t_vide = c.create_text(262, 161, text="Glisse ton PDF ici\n(ou clique pour parcourir)",
+                                        font=self._f(14, True), fill=TEXTE_PALE, justify="center")
         self.t_nom = c.create_text(66, 62, anchor="nw", text="", font=self._f(15, True), fill=TEXTE)
         self.t_pages = c.create_text(66, 98, anchor="nw", text="", font=self._f(11), fill=TEXTE_PALE,
                                      width=400)
@@ -390,14 +397,22 @@ class App:
 
         # Barre du bas : bouton Générer + statut
         self.r_barre = _rect_arrondi(c, *BARRE, 14, fill=ACCENT, outline="")
-        self.t_barre1 = c.create_image(372, 584, image=self._img_gen_off)
+        self.titres_images = all((self._img_gen_on, self._img_gen_off, self._img_gen_survol))
+        if self.titres_images:
+            self.t_barre1 = c.create_image(372, 584, image=self._img_gen_off)
+        else:
+            self.t_barre1 = c.create_text(372, 584, text="Générer le PDF imposé", font=self._f(16, True),
+                                          fill=TEXTE_PALE)
         self.t_barre2 = c.create_text(372, 620, text="", font=self._f(10), fill=TEXTE_PALE, width=430,
                                       justify="center")
 
         # L'oiseau, debout sur les boutons roses (créé en dernier pour passer devant)
         if ICONE_PNG_BASE64:
-            self._oiseau = tk.PhotoImage(data=ICONE_PNG_BASE64).zoom(2)
-            c.create_image(438, 14, image=self._oiseau, anchor="nw")
+            try:
+                self._oiseau = tk.PhotoImage(master=self.root, data=ICONE_PNG_BASE64).zoom(2)
+                c.create_image(438, 14, image=self._oiseau, anchor="nw")
+            except tk.TclError:
+                pass
 
         # Souris et glisser-déposer
         c.bind("<Motion>", self._bouger)
@@ -507,7 +522,12 @@ class App:
         actif = self._actif("generer")
         c.itemconfig(self.r_barre, fill=(ACCENT_SURVOL if actif and self.survol == "generer"
                                          else ACCENT if actif else INACTIF_FOND))
-        c.itemconfig(self.t_barre1, image=self._img_gen_on if actif else self._img_gen_off)
+        survol_gen = actif and self.survol == "generer"
+        if self.titres_images:
+            c.itemconfig(self.t_barre1, image=(self._img_gen_survol if survol_gen
+                                               else self._img_gen_on if actif else self._img_gen_off))
+        else:
+            c.itemconfig(self.t_barre1, fill=SUR_ACCENT if actif else TEXTE_PALE)
         c.itemconfig(self.t_barre2, fill="#fbe9e1" if actif else TEXTE_PALE)
         indice = INDICES.get(self.survol) if self.survol in BOUTONS else None
         c.itemconfig(self.t_barre2, text=indice or self.aide or self.statut)
