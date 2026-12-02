@@ -34,16 +34,32 @@ PIQURE = "Piqûre à cheval"
 COUSUE = "Reliure cousue"
 TYPES_RELIURE = [PIQURE, COUSUE]
 
-LABELS_SIGNATURE = [f"{n} pages" for n in engine.TAILLES_SIGNATURE]
+PERSO = "Personnalisé"
+LABELS_SIGNATURE = [f"{n} pages" for n in engine.TAILLES_SIGNATURE] + [PERSO]
+AIDE_CAHIERS = "Feuilles par cahier, dans l'ordre : 4, 5, 4 ou 3x4, 5. Le dernier se répète si besoin."
 SIGNATURE_PAR_DEFAUT = "16 pages"
 
+PAPIER_AUTO = "Auto (économe)"
+PAPIERS = [PAPIER_AUTO] + list(engine.FORMATS_PAPIER)
+TAILLE_REELLE = "Taille réelle"
+TAILLE_AJUSTER = "Ajuster à la feuille"
+TAILLES = [TAILLE_REELLE, TAILLE_AJUSTER]
+MODE_ECO = "Moins de feuilles"
+MODE_EX = "Plusieurs exemplaires"
+MODES = [MODE_ECO, MODE_EX]
+
 CONSEIL_IMPRESSION = (
-    "Imprime en recto verso, à 100 % (pas « ajuster à la page »), avec retournement "
-    "sur le bord court. Si le verso est à l'envers, essaie le bord long."
+    "Imprime à 100 % (surtout pas « ajuster à la page »), en recto verso. "
+    "Feuille en paysage : retournement sur le bord court. Feuille en portrait : sur le bord long. "
+    "Fais un test sur une feuille avant de tout lancer."
 )
 CONSEIL_COUSUE = (
     "Pour chaque signature : plie les feuilles une par une et glisse-les les unes dans les autres, "
     "la première feuille imprimée à l'extérieur."
+)
+CONSEIL_MANUEL = (
+    "Recto verso à la main : imprime le PDF des rectos, remets la pile dans le bac "
+    "(fais un essai pour trouver le bon sens), puis imprime le PDF des versos."
 )
 
 # Palette relevée sur la maquette
@@ -122,9 +138,9 @@ COCHE = [
 ]
 # Cases à cocher : nom -> (x, y du centre, libellé, largeur de la zone cliquable)
 CASES = {
-    "coupe": (66, 454, "Traits de coupe", 200),
-    "reperes": (300, 454, "Repères d'impression", 270),
-    "espace": (66, 494, "Espacement entre les pages", 270),
+    "coupe": (66, 448, "Traits de coupe", 200),
+    "reperes": (300, 448, "Repères d'impression", 270),
+    "manuel": (66, 486, "Rectos et versos séparés (recto verso à la main)", 500),
 }
 INDICES = {
     "coeur": "Ouvrir le dossier du dernier PDF",
@@ -132,8 +148,22 @@ INDICES = {
     "sourire": "Conseils d'impression",
     "croix": "Supprimer le PDF ajouté",
 }
+# Champs en mm : nom -> (libellé, y, valeur par défaut, maximum, aide)
+CHAMPS = {
+    "fond_perdu": ("Fond perdu", 262, "0", 20,
+                   "Fond perdu : déjà lu dans ton PDF s'il en a un."),
+    "espace": ("Espace entre pages", 296, "0", 30,
+               "Espace entre les deux pages d'une planche (0 pour un pli simple)."),
+    "chasse": ("Chasse (pli)", 330, "0", 10,
+               "Décale les pages du centre vers le pli. Environ épaisseur du papier × feuilles ÷ 2."),
+    "marge": ("Marge imprimante", 364, "0", 30,
+              "Bord où ton imprimante n'imprime pas (souvent 3 à 5 mm). 0 pour une presse."),
+}
+AIDE_PAGES = "Pages à imposer : « toutes », ou par exemple 1-12, 15"
 BARRE = (150, 554, 594, 646)
 ZONE = (46, 46, 478, 276)
+SCHEMA = (632, 388, 876, 544)
+LARGEUR, HAUTEUR = 940, 702
 
 
 def _dans(boite, x, y):
@@ -154,6 +184,14 @@ def _rect_arrondi(c, x0, y0, x1, y1, r, **kw):
     return c.create_polygon(pts, smooth=True, **kw)
 
 
+def _pl(n, mot):
+    return f"{n} {mot}{'s' if n > 1 else ''}"
+
+
+def _mm(v):
+    return f"{v:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -168,48 +206,68 @@ class App:
                 pass
 
         self.police = _police()
-        self.n_pages = None
+        self.info_pdf = None
         self.fichier = None
         self.dernier_pdf = None
         self.en_cours = False
         self.survol = None
+        self.aide = None
         self.statut = "Dépose un PDF pour commencer."
+        self.dispo = None
 
         self.type_reliure = tk.StringVar(value=PIQURE)
-        self.format_impression = tk.StringVar(value="A4")
         self.signature = tk.StringVar(value=SIGNATURE_PAR_DEFAUT)
-        self.coches = {"coupe": False, "reperes": False, "espace": False}
-        self.espacement = tk.StringVar(value="5")
+        self.cahiers = tk.StringVar(value="4, 4")
+        self.pages = tk.StringVar(value="toutes")
+        self.papier = tk.StringVar(value=PAPIER_AUTO)
+        self.taille = tk.StringVar(value=TAILLE_REELLE)
+        self.mode = tk.StringVar(value=MODE_ECO)
+        self.coches = {"coupe": False, "reperes": False, "manuel": False}
+        self.champs = {nom: tk.StringVar(value=v[2]) for nom, v in CHAMPS.items()}
 
         self._construire()
-        self._maj_signature()
-        self._maj_info()
-        self._peindre()
+        self._tout_maj()
 
-        self.espacement.trace_add("write", lambda *a: self._peindre())
-        for var in (self.format_impression, self.type_reliure, self.signature):
-            var.trace_add("write", lambda *a: self._maj_signature_et_info())
+        for var in [self.type_reliure, self.signature, self.cahiers, self.pages, self.papier, self.taille, self.mode,
+                    *self.champs.values()]:
+            var.trace_add("write", lambda *a: self._tout_maj())
 
     # ------------------------------------------------------------ construction
 
     def _f(self, taille, gras=False):
         return (self.police, taille, "bold") if gras else (self.police, taille)
 
+    def _entree(self, var, **kw):
+        return tk.Entry(self.root, textvariable=var, justify="center", font=self._f(11), bg="#fffdf9",
+                        fg=TEXTE, relief="flat", highlightthickness=2, highlightbackground=BRUN,
+                        highlightcolor=ROSE_BORD, disabledbackground=INACTIF_FOND,
+                        disabledforeground=TEXTE_PALE, insertbackground=TEXTE, **kw)
+
+    def _aide_sur(self, widget, texte):
+        widget.bind("<Enter>", lambda e: self._montrer_aide(texte), add="+")
+        widget.bind("<Leave>", lambda e: self._montrer_aide(None), add="+")
+        widget.bind("<FocusIn>", lambda e: self._montrer_aide(texte), add="+")
+
+    def _montrer_aide(self, texte):
+        self.aide = texte
+        self._peindre()
+
     def _construire(self):
-        c = tk.Canvas(self.root, width=640, height=702, bg=BLANC, highlightthickness=0)
+        c = tk.Canvas(self.root, width=LARGEUR, height=HAUTEUR, bg=BLANC, highlightthickness=0)
         c.pack()
         self.c = c
 
         # Fenêtre crème avec petite ombre
-        _rect_arrondi(c, 14, 18, 626, 692, 10, fill=BRUN_CLAIR, outline="")
-        _rect_arrondi(c, 14, 14, 626, 688, 10, fill=CREME, outline=BRUN_FONCE, width=2)
+        _rect_arrondi(c, 14, 18, LARGEUR - 14, HAUTEUR - 10, 10, fill=BRUN_CLAIR, outline="")
+        _rect_arrondi(c, 14, 14, LARGEUR - 14, HAUTEUR - 14, 10, fill=CREME, outline=BRUN_FONCE, width=2)
 
         # Grand panneau blanc (dépôt du PDF + infos)
         c.create_rectangle(*ZONE, fill=BLANC, outline=BRUN, width=2)
         self.t_vide = c.create_text(262, 161, text="Glisse ton PDF ici\n(ou clique pour parcourir)",
                                     font=self._f(12), fill=TEXTE_PALE, justify="center")
         self.t_nom = c.create_text(66, 64, anchor="nw", text="", font=self._f(13, True), fill=TEXTE)
-        self.t_pages = c.create_text(66, 90, anchor="nw", text="", font=self._f(11), fill=TEXTE_PALE)
+        self.t_pages = c.create_text(66, 90, anchor="nw", text="", font=self._f(11), fill=TEXTE_PALE,
+                                     width=400)
         self.t_info = c.create_text(66, 126, anchor="nw", text="", font=self._f(11), fill=TEXTE, width=396)
 
         # Petits boutons roses
@@ -229,8 +287,6 @@ class App:
                                                       fill=ROUGE, outline=""))
             self.b_pix[nom] = ids
 
-        # Panneau des réglages
-        c.create_rectangle(46, 292, 594, 540, fill=BLANC, outline=BRUN, width=2)
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure("Pixel.TCombobox", fieldbackground="#fffdf9", background=ROSE, foreground=TEXTE,
@@ -248,23 +304,30 @@ class App:
         self.root.option_add("*TCombobox*Listbox.selectBackground", ROSE)
         self.root.option_add("*TCombobox*Listbox.selectForeground", TEXTE)
 
-        lignes = [
-            ("Type de reliure :", self.type_reliure, TYPES_RELIURE, 320),
-            ("Format d'impression :", self.format_impression, list(engine.FORMATS_IMPRESSION), 362),
-            ("Format de signature :", self.signature, LABELS_SIGNATURE, 404),
-        ]
+        def combo(var, valeurs):
+            return ttk.Combobox(self.root, textvariable=var, values=valeurs, state="readonly",
+                                style="Pixel.TCombobox", font=self._f(11))
+
+        # Panneau du livret
+        c.create_rectangle(46, 292, 594, 540, fill=BLANC, outline=BRUN, width=2)
         self.labels_reglages = []
-        self.combos = []
-        for texte, var, valeurs, y in lignes:
+        for texte, y in (("Type de reliure :", 320), ("Format de signature :", 362), ("Pages :", 404)):
             self.labels_reglages.append(c.create_text(66, y, anchor="w", text=texte,
                                                       font=self._f(11, True), fill=TEXTE))
-            combo = ttk.Combobox(self.root, textvariable=var, values=valeurs, state="readonly",
-                                 style="Pixel.TCombobox", font=self._f(11))
-            c.create_window(290, y, window=combo, width=284, anchor="w")
-            self.combos.append(combo)
-        self.combo_signature = self.combos[2]
+        self.combo_reliure = combo(self.type_reliure, TYPES_RELIURE)
+        c.create_window(290, 320, window=self.combo_reliure, width=284, anchor="w")
+        self.combo_signature = combo(self.signature, LABELS_SIGNATURE)
+        self.w_signature = c.create_window(290, 362, window=self.combo_signature, width=284, anchor="w")
+        self.champ_cahiers = self._entree(self.cahiers)
+        self.w_cahiers = c.create_window(574, 362, window=self.champ_cahiers, width=132, height=30,
+                                         anchor="e", state="hidden")
+        self._aide_sur(self.champ_cahiers, AIDE_CAHIERS)
+        self._aide_sur(self.combo_signature, "Personnalisé : choisis toi-même le nombre de feuilles de chaque cahier.")
+        self.champ_pages = self._entree(self.pages)
+        c.create_window(290, 404, window=self.champ_pages, width=284, height=30, anchor="w")
+        self._aide_sur(self.champ_pages, AIDE_PAGES)
 
-        # Cases à cocher (traits de coupe, repères d'impression)
+        # Cases à cocher
         self.case_rect, self.case_pix = {}, {}
         for nom, (x, y, texte, _) in CASES.items():
             self.case_rect[nom] = c.create_rectangle(x, y - 12, x + 24, y + 12, fill="#fffdf9",
@@ -278,14 +341,34 @@ class App:
                                                       fill=ROUGE, outline="", state="hidden"))
             self.case_pix[nom] = ids
             c.create_text(x + 36, y, anchor="w", text=texte, font=self._f(11, True), fill=TEXTE)
-        self.champ_espace = tk.Entry(self.root, textvariable=self.espacement, width=5, justify="center",
-                                     font=self._f(11), bg="#fffdf9", fg=TEXTE, relief="flat",
-                                     highlightthickness=2, highlightbackground=BRUN, highlightcolor=ROSE_BORD,
-                                     disabledbackground=INACTIF_FOND, disabledforeground=TEXTE_PALE,
-                                     insertbackground=TEXTE)
-        c.create_window(352, 494, window=self.champ_espace, width=64, height=28, anchor="w")
-        self.t_mm = c.create_text(426, 494, anchor="w", text="mm", font=self._f(11, True), fill=TEXTE_PALE)
-        self.t_marques = c.create_text(66, 522, anchor="w", text="", font=self._f(9), fill=TEXTE_PALE)
+        self.t_marques = c.create_text(66, 520, anchor="w", text="", font=self._f(9), fill=TEXTE_PALE,
+                                       width=510)
+
+        # Panneau de la feuille d'impression (à droite)
+        c.create_rectangle(614, 46, LARGEUR - 46, 646, fill=BLANC, outline=BRUN, width=2)
+        for texte, y in (("Papier :", 66), ("Taille des pages :", 128), ("Plusieurs par feuille :", 190)):
+            c.create_text(632, y, anchor="w", text=texte, font=self._f(11, True), fill=TEXTE)
+        self.combo_papier = combo(self.papier, PAPIERS)
+        c.create_window(632, 92, window=self.combo_papier, width=244, anchor="w")
+        self.combo_taille = combo(self.taille, TAILLES)
+        c.create_window(632, 154, window=self.combo_taille, width=244, anchor="w")
+        self.combo_mode = combo(self.mode, MODES)
+        c.create_window(632, 216, window=self.combo_mode, width=244, anchor="w")
+        self._aide_sur(self.combo_papier, "Auto : choisit A4 ou A3 et le sens qui gâchent le moins.")
+        self._aide_sur(self.combo_mode, "À couper : un seul livret, moins de feuilles. "
+                                        "Exemplaires : plusieurs livrets identiques.")
+        self.t_mm_labels = {}
+        self.entrees = {}
+        for nom, (texte, y, _, _, aide) in CHAMPS.items():
+            self.t_mm_labels[nom] = c.create_text(632, y, anchor="w", text=texte, font=self._f(10, True),
+                                                  fill=TEXTE)
+            e = self._entree(self.champs[nom])
+            c.create_window(796, y, window=e, width=50, height=26, anchor="w")
+            c.create_text(852, y, anchor="w", text="mm", font=self._f(10, True), fill=TEXTE_PALE)
+            self._aide_sur(e, aide)
+            self.entrees[nom] = e
+        c.create_rectangle(*SCHEMA, fill="#fbf5ec", outline="")
+        self.t_feuille = c.create_text(632, 552, anchor="nw", text="", font=self._f(9), fill=TEXTE, width=246)
 
         # Carré de l'aperçu (première page)
         c.create_rectangle(46, 554, 138, 646, fill=BLANC, outline=NOIR_CARRE, width=2)
@@ -295,11 +378,10 @@ class App:
         # Barre du bas : bouton Générer + statut
         self.r_barre = c.create_rectangle(*BARRE, fill=CREME_FONCE, outline="#996f63", width=2)
         self.t_barre1 = c.create_text(372, 586, text="Générer le PDF imposé", font=self._f(15, True), fill=TEXTE)
-        self.t_barre2 = c.create_text(372, 618, text="", font=self._f(11), fill=TEXTE_PALE)
+        self.t_barre2 = c.create_text(372, 618, text="", font=self._f(10), fill=TEXTE_PALE, width=430,
+                                      justify="center")
 
-        # L'oiseau, sans cadre, debout sur les boutons roses : son bec dépasse un peu
-        # sur le cadre du grand panneau. Créé en dernier pour passer au premier plan.
-        # (l image fait 100 x 100, l oiseau occupe x 16..96 et y 15..78 ; zoom x2 = pixels nets)
+        # L'oiseau, debout sur les boutons roses (créé en dernier pour passer devant)
         if ICONE_PNG_BASE64:
             self._oiseau = tk.PhotoImage(data=ICONE_PNG_BASE64).zoom(2)
             c.create_image(438, 14, image=self._oiseau, anchor="nw")
@@ -314,20 +396,48 @@ class App:
         else:
             c.itemconfig(self.t_vide, text="Clique pour choisir un PDF\n(glisser-déposer indisponible)")
 
-    # ------------------------------------------------------------------ etats
+    # ------------------------------------------------------------------ valeurs
 
-    def _espacement(self):
-        """Espacement choisi en mm, ou None si la valeur est invalide."""
+    def _nombre(self, nom):
+        """Valeur d'un champ en mm, ou None si elle est invalide."""
         try:
-            v = float(self.espacement.get().replace(",", ".").strip())
+            v = float(self.champs[nom].get().replace(",", ".").strip() or "0")
         except ValueError:
             return None
-        return v if 0 <= v <= 30 else None
+        return v if 0 <= v <= CHAMPS[nom][3] else None
 
     def _taille_signature(self):
-        if self.type_reliure.get() == COUSUE:
-            return int(self.signature.get().split()[0])
-        return None
+        if self.type_reliure.get() != COUSUE:
+            return None
+        if self.signature.get() == PERSO:
+            return engine.cahiers_perso(self.cahiers.get())
+        return int(self.signature.get().split()[0])
+
+    def _reglages(self):
+        """Tous les réglages pour le moteur. Lève ValueError avec un message lisible."""
+        valeurs = {}
+        for nom, (texte, _, _, maxi, _) in CHAMPS.items():
+            v = self._nombre(nom)
+            if v is None:
+                raise ValueError(f"{texte} : entre un nombre en mm, de 0 à {maxi}.")
+            valeurs[nom] = v
+        papier = self.papier.get()
+        return {
+            "taille_signature": self._taille_signature(),
+            "pages": self.pages.get(),
+            "papier": engine.AUTO if papier == PAPIER_AUTO else papier,
+            "taille_reelle": self.taille.get() == TAILLE_REELLE,
+            "mode": engine.EXEMPLAIRES if self.mode.get() == MODE_EX else engine.ECONOMIE,
+            "fond_perdu": valeurs["fond_perdu"],
+            "espace": valeurs["espace"],
+            "chasse": valeurs["chasse"],
+            "marge_imprimante": valeurs["marge"],
+            "traits_coupe": self.coches["coupe"],
+            "reperes": self.coches["reperes"],
+            "recto_verso_manuel": self.coches["manuel"],
+        }
+
+    # ------------------------------------------------------------------ etats
 
     def _actif(self, nom):
         if nom == "coeur":
@@ -380,65 +490,134 @@ class App:
                          outline=ROSE_BORD if coche or survol else BRUN)
             for i in self.case_pix[nom]:
                 c.itemconfig(i, state="normal" if coche else "hidden")
-        esp_on = self.coches["espace"]
-        self.champ_espace.config(state="normal" if esp_on else "disabled")
-        c.itemconfig(self.t_mm, fill=TEXTE if esp_on else TEXTE_PALE)
-        marges = self.coches["coupe"] or self.coches["reperes"]
-        esp = self._espacement() if esp_on else 0
-        if esp is None:
-            texte = "Espacement invalide : entre un nombre en mm (de 0 à 30)."
-        elif marges or esp:
-            k = engine.echelle(self.format_impression.get(), marges, esp)
-            texte = f"Pages réduites à {round(k * 100)} % pour que tout tienne sur la feuille." if k < 0.9995 else ""
-        else:
-            texte = ""
-        c.itemconfig(self.t_marques, text=texte, fill=ROUGE if esp is None else TEXTE_PALE)
 
         actif = self._actif("generer")
         c.itemconfig(self.r_barre, fill=(CREME_SURVOL if actif and self.survol == "generer"
                                          else CREME_FONCE if actif else "#fbf5ec"))
         c.itemconfig(self.t_barre1, fill=TEXTE if actif else TEXTE_PALE)
         indice = INDICES.get(self.survol) if self.survol in BOUTONS else None
-        c.itemconfig(self.t_barre2, text=indice or self.statut)
+        c.itemconfig(self.t_barre2, text=indice or self.aide or self.statut)
 
     def _definir_statut(self, texte):
         self.statut = texte
         self._peindre()
 
-    def _maj_signature(self):
+    def _tout_maj(self):
         cousue = self.type_reliure.get() == COUSUE
         self.combo_signature.state(["!disabled"] if cousue else ["disabled"])
-        self.c.itemconfig(self.labels_reglages[2], fill=TEXTE if cousue else TEXTE_PALE)
+        perso = cousue and self.signature.get() == PERSO
+        self.c.itemconfig(self.w_signature, width=144 if perso else 284)
+        self.c.itemconfig(self.w_cahiers, state="normal" if perso else "hidden")
+        self.c.itemconfig(self.labels_reglages[1], fill=TEXTE if cousue else TEXTE_PALE)
+        ajuster = self.taille.get() == TAILLE_AJUSTER
+        self.combo_mode.state(["disabled"] if ajuster else ["!disabled"])
+        self._maj_info()
+        self._peindre()
 
     def _maj_info(self):
         c = self.c
-        if not self.n_pages:
+        c.delete("schema")
+        self.dispo = None
+        if not self.info_pdf:
             c.itemconfig(self.t_vide, state="normal")
-            for t in (self.t_nom, self.t_pages, self.t_info):
+            for t in (self.t_nom, self.t_pages, self.t_info, self.t_feuille, self.t_marques):
                 c.itemconfig(t, text="")
+            self._dessiner_schema(None)
             return
         c.itemconfig(self.t_vide, state="hidden")
+        info = self.info_pdf
         nom = os.path.basename(self.fichier)
         c.itemconfig(self.t_nom, text=nom if len(nom) <= 34 else nom[:31] + "...")
-        c.itemconfig(self.t_pages, text=f"{self.n_pages} pages")
+        texte_pages = (f"{info['n_pages']} pages, {_mm(info['largeur_mm'] / 10)} × "
+                       f"{_mm(info['hauteur_mm'] / 10)} cm")
+        if info["fond_perdu_mm"] >= 0.5:
+            texte_pages += f", fond perdu {_mm(info['fond_perdu_mm'])} mm"
+        c.itemconfig(self.t_pages, text=texte_pages)
 
-        p = engine.plan(self.n_pages, self.format_impression.get(), self._taille_signature())
-        fmt = self.format_impression.get()
-        if self.type_reliure.get() == PIQURE:
-            texte = f"{p['n_feuilles']} feuille(s) {fmt} imbriquées, livret en pages {p['page_finale']}."
+        try:
+            r = self._reglages()
+            liste = engine.pages_choisies(r["pages"], info["n_pages"])
+            p = engine.plan(len(liste), r["taille_signature"])
+            d = engine.disposition((info["largeur_mm"], info["hauteur_mm"]), p["n_planches"], r["papier"],
+                                   r["taille_reelle"], r["mode"], r["fond_perdu"], r["espace"],
+                                   r["marge_imprimante"], r["traits_coupe"] or r["reperes"])
+        except ValueError as e:
+            c.itemconfig(self.t_info, text="")
+            c.itemconfig(self.t_feuille, text="")
+            c.itemconfig(self.t_marques, text=str(e), fill=ROUGE)
+            self._dessiner_schema(None)
+            return
+        self.dispo = d
+
+        choisies = "" if len(liste) == info["n_pages"] else f"{len(liste)} pages choisies. "
+        if r["taille_signature"] is None:
+            texte = f"{choisies}Un livret de {p['n_planches']} feuille(s) imbriquées, pliées au centre."
         else:
-            detail = ", ".join(f"{n} de {t} pages" for t, n in sorted(p["repartition"].items(), reverse=True))
-            texte = (f"{p['n_signatures']} signature(s) ({detail}), {p['n_feuilles']} feuille(s) {fmt} "
-                     f"au total, pages {p['page_finale']}.")
+            if isinstance(r["taille_signature"], list):
+                detail = " + ".join(str(t // 4) for t in p["tailles"])
+                texte = (f"{choisies}{_pl(p['n_signatures'], 'cahier')} ({detail} feuilles), "
+                         f"{_pl(p['n_planches'], 'feuille')} en tout.")
+            else:
+                detail = ", ".join(f"{n} de {t} pages" for t, n in sorted(p["repartition"].items(), reverse=True))
+                texte = f"{choisies}{p['n_signatures']} signature(s) ({detail}), {p['n_planches']} feuille(s) pliées."
         if p["n_blanches"]:
             texte += (f"\n\n{p['n_blanches']} page(s) blanche(s) ajoutée(s) à la fin "
                       f"pour arriver à {p['n_pages_total']} pages (multiple de 4).")
+        if info["tailles_variees"]:
+            texte += "\n\nAttention : les pages n'ont pas toutes le même format."
         c.itemconfig(self.t_info, text=texte)
 
-    def _maj_signature_et_info(self):
-        self._maj_signature()
-        self._maj_info()
-        self._peindre()
+        orient = d["orientation"]
+        lignes = [f"{d['papier']} {orient}, {_pl(d['n_par_feuille'], 'planche')} par feuille",
+                  f"{_pl(d['n_feuilles'], 'feuille')} à imprimer",
+                  f"Papier utilisé à {round(d['efficacite'] * 100)} %"]
+        if d["n_exemplaires"] > 1:
+            lignes.append(f"{d['n_exemplaires']} livrets par tirage")
+        lignes.append(f"Recto verso : bord {d['retournement']}")
+        c.itemconfig(self.t_feuille, text="\n".join(lignes))
+
+        alertes = []
+        if d["reduit"]:
+            alertes.append(f"Trop grand pour la feuille : pages réduites à {round(d['echelle'] * 100)} %.")
+        elif not r["taille_reelle"] and abs(d["echelle"] - 1) > 0.0005:
+            alertes.append(f"Pages à {round(d['echelle'] * 100)} % pour remplir la feuille.")
+        if r["fond_perdu"] > info["fond_perdu_mm"] + 0.05:
+            alertes.append(f"Ton PDF n'a que {_mm(info['fond_perdu_mm'])} mm de fond perdu, le reste sera blanc.")
+        c.itemconfig(self.t_marques, text=" ".join(alertes), fill=ROUGE if d["reduit"] else TEXTE_PALE)
+        self._dessiner_schema(d)
+
+    def _dessiner_schema(self, d):
+        """Petit plan de la feuille : où vont les planches."""
+        c = self.c
+        x0, y0, x1, y1 = SCHEMA
+        if d is None:
+            c.create_text((x0 + x1) / 2, (y0 + y1) / 2, text="La feuille\napparaîtra ici",
+                          font=self._f(10), fill=TEXTE_PALE, justify="center", tags="schema")
+            return
+        sw, sh = d["feuille_mm"]
+        z = min((x1 - x0 - 16) / sw, (y1 - y0 - 16) / sh)
+        ox, oy = (x0 + x1 - sw * z) / 2, (y0 + y1 - sh * z) / 2
+        c.create_rectangle(ox + 3, oy + 3, ox + sw * z + 3, oy + sh * z + 3, fill=BRUN_CLAIR, outline="",
+                           tags="schema")
+        c.create_rectangle(ox, oy, ox + sw * z, oy + sh * z, fill=BLANC, outline=BRUN, width=2, tags="schema")
+        pw, ph = d["page_mm"]
+        k, b, e = d["echelle"], d["fond_perdu"], d["espace"]
+        fw, fh = d["planche_mm"]
+        for j, (x, y) in enumerate(d["emplacements"]):
+            px, py = ox + x * z, oy + y * z
+            if b:
+                c.create_rectangle(px, py, px + fw * z, py + fh * z, fill=ROSE, outline="", tags="schema")
+            for cote in (0, 1):
+                gx = px + (b + cote * (pw + e)) * k * z
+                c.create_rectangle(gx, py + b * k * z, gx + pw * k * z, py + (b + ph) * k * z,
+                                   fill=CREME_FONCE, outline=BRUN, tags="schema")
+            if d["n_par_feuille"] > 1:
+                etiquette = f"tas {j + 1}" if d["mode"] == engine.ECONOMIE else "×"
+                t = c.create_text(px + fw * z / 2, py + fh * z / 2, text=etiquette, font=self._f(9, True),
+                                  fill=TEXTE, tags="schema")
+                bx0, by0, bx1, by1 = c.bbox(t)
+                fond = c.create_rectangle(bx0 - 2, by0, bx1 + 2, by1, fill=BLANC, outline="", tags="schema")
+                c.tag_raise(t, fond)
 
     # ---------------------------------------------------------------- actions
 
@@ -449,7 +628,7 @@ class App:
         if nom.startswith("case_"):
             cle = nom[5:]
             self.coches[cle] = not self.coches[cle]
-            self._peindre()
+            self._tout_maj()
             return
         {"coeur": self._ouvrir_dossier, "image": self._choisir, "zone": self._choisir,
          "sourire": self._conseils, "croix": self._reinitialiser, "generer": self._generer}[nom]()
@@ -469,12 +648,8 @@ class App:
             messagebox.showerror("Fichier invalide", "Merci de choisir un fichier PDF.")
             return
         try:
+            info = engine.lire_pdf(chemin)
             doc = pymupdf.open(chemin)
-            n = doc.page_count
-            if n == 0:
-                doc.close()
-                messagebox.showerror("PDF vide", "Ce PDF ne contient aucune page.")
-                return
             r = doc[0].rect
             zoom = min(84 / r.width, 84 / r.height)
             png = doc[0].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
@@ -483,22 +658,26 @@ class App:
             messagebox.showerror("Erreur de lecture", f"Impossible d'ouvrir ce PDF :\n{e}")
             return
 
-        self.fichier, self.n_pages = chemin, n
+        self.fichier, self.info_pdf = chemin, info
         nouveau = tk.PhotoImage(data=base64.b64encode(png))
         self.c.itemconfig(self.i_apercu, image=nouveau, state="normal")
         self._apercu = nouveau  # garder une référence (sinon l'image disparaît)
-        self._maj_info()
+        self.pages.set("toutes")
+        fp = info["fond_perdu_mm"]
+        self.champs["fond_perdu"].set(_mm(round(fp * 2) / 2) if fp >= 0.5 else "0")
+        self._tout_maj()
         self._definir_statut("Prêt.")
 
     def _reinitialiser(self):
-        self.fichier, self.n_pages = None, None
+        self.fichier, self.info_pdf = None, None
         self.c.itemconfig(self.i_apercu, image="", state="hidden")
         self._apercu = None
-        self._maj_info()
+        self._tout_maj()
         self._definir_statut("Dépose un PDF pour commencer.")
 
     def _conseils(self):
-        messagebox.showinfo("Conseils d'impression", f"{CONSEIL_IMPRESSION}\n\n{CONSEIL_COUSUE}")
+        messagebox.showinfo("Conseils d'impression",
+                            f"{CONSEIL_IMPRESSION}\n\n{CONSEIL_COUSUE}\n\n{CONSEIL_MANUEL}")
 
     def _ouvrir_dossier(self):
         if not self.dernier_pdf:
@@ -517,10 +696,13 @@ class App:
     def _generer(self):
         if not self.fichier:
             return
-        if self.coches["espace"] and self._espacement() is None:
-            messagebox.showerror("Espacement invalide", "Entre un nombre en mm, de 0 à 30 (par exemple 5).")
+        try:
+            reglages = self._reglages()
+            engine.pages_choisies(reglages["pages"], self.info_pdf["n_pages"])
+        except ValueError as e:
+            messagebox.showerror("Réglage invalide", str(e))
             return
-        cousue = self.type_reliure.get() == COUSUE
+        cousue = reglages["taille_signature"] is not None
         nom = os.path.splitext(os.path.basename(self.fichier))[0] + ("_cousue" if cousue else "_piqure") + ".pdf"
         sortie = filedialog.asksaveasfilename(title="Enregistrer le PDF imposé sous...",
                                               initialfile=nom, defaultextension=".pdf",
@@ -528,34 +710,40 @@ class App:
         if not sortie:
             return
 
-        entree, fmt, taille = self.fichier, self.format_impression.get(), self._taille_signature()
-        coupe, reperes = self.coches["coupe"], self.coches["reperes"]
-        espace = self._espacement() if self.coches["espace"] else 0
+        entree = self.fichier
         self.en_cours = True
         self._definir_statut("Génération en cours...")
 
         def travail():
             try:
-                res = engine.impose(entree, sortie, fmt, taille, traits_coupe=coupe, reperes=reperes, espacement_mm=espace)
-                self.root.after(0, self._succes, sortie, res, fmt, cousue)
+                res = engine.impose(entree, sortie, **reglages)
+                self.root.after(0, self._succes, res, cousue)
             except Exception as e:
                 traceback.print_exc()
                 self.root.after(0, self._echec, str(e))
 
         threading.Thread(target=travail, daemon=True).start()
 
-    def _succes(self, sortie, res, fmt, cousue):
+    def _succes(self, res, cousue):
         self.en_cours = False
-        self.dernier_pdf = sortie
+        self.dernier_pdf = res["fichiers"][0]
         self._definir_statut("Terminé. Le cœur ouvre le dossier.")
-        message = (f"{res['n_signatures']} signature(s), {res['n_feuilles']} feuille(s) {fmt}, "
-                   f"{res['n_faces']} faces.\n\n{sortie}\n\n{CONSEIL_IMPRESSION}")
+        message = (f"{res['n_feuilles']} feuille(s) {res['papier']} en {res['orientation']}, "
+                   f"{res['n_par_feuille']} planche(s) par feuille.\n\n" + "\n".join(res["fichiers"]))
+        message += (f"\n\nImprime à 100 % (pas « ajuster à la page »). Recto verso : retournement sur le "
+                    f"bord {res['retournement']}.")
+        if res["n_par_feuille"] > 1 and res["mode"] == engine.ECONOMIE:
+            message += ("\n\nCoupe la pile le long des traits. Puis empile les tas dans l'ordre "
+                        "(tas 1 dessus, puis tas 2...) : tu retrouves les feuilles du livret dans l'ordre.")
+        elif res["n_exemplaires"] > 1:
+            message += f"\n\nChaque tirage donne {res['n_exemplaires']} livrets : coupe la pile le long des traits."
         if cousue:
             message += f"\n\n{CONSEIL_COUSUE}"
-        if res["echelle"] < 0.9995:
-            message += (f"\n\nAttention : pour que tout tienne sur la feuille, les pages sont réduites à "
-                        f"{round(res['echelle'] * 100)} %. Pour garder la taille réelle, "
-                        "imprime sur une feuille plus grande.")
+        if len(res["fichiers"]) > 1:
+            message += f"\n\n{CONSEIL_MANUEL}"
+        if res["reduit"]:
+            message += (f"\n\nAttention : pour tenir sur la feuille, les pages sont réduites à "
+                        f"{round(res['echelle'] * 100)} %.")
         messagebox.showinfo("Terminé", message)
 
     def _echec(self, message):
